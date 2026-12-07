@@ -1,0 +1,29 @@
+# Secrets & local PostgreSQL credentials (keep .env.example tracked!)
+.env
+.env.local
+.env.*.local
+
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+venv/
+.venv/
+env/
+
+# Flask / local logs & temp files
+instance/
+*.log
+*.tmp
+
+# Editor & OS files
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+.DS_Store

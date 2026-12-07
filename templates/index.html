@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Fake Review Detector</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+    <!-- Chart.js CDN for the summary chart -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+</head>
+<body>
+    <header class="site-header">
+        <div class="container header-inner">
+            <div>
+                <h1>Fake Review Detector</h1>
+                <p class="subtitle">Rule-based suspicion scoring (0–100) backed by Flask &amp; PostgreSQL</p>
+            </div>
+            <div class="header-actions">
+                <span id="dbStatusBadge" class="status-badge status-checking">Checking DB...</span>
+                <button id="runSampleBtn" type="button" class="btn btn-secondary">
+                    Test Sample 20 Reviews
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <main class="container">
+        <!-- Important Academic / Operational Disclaimer -->
+        <div class="disclaimer-banner" role="note">
+            <strong>Note:</strong> This tool flags <em>suspicious patterns</em> using transparent heuristics
+            (repeated phrases, very short generic text, excessive superlatives, 5-star time bursts, and
+            <code>difflib</code> text similarity). A high score signals anomalies for human review —
+            it does <strong>not</strong> prove a review is fake.
+        </div>
+
+        <!-- Input Form Section -->
+        <section class="card input-section">
+            <div class="tabs" role="tablist">
+                <button id="tabPaste" class="tab-btn active" type="button" role="tab" aria-selected="true">
+                    Paste Reviews
+                </button>
+                <button id="tabCsv" class="tab-btn" type="button" role="tab" aria-selected="false">
+                    Upload CSV File
+                </button>
+            </div>
+
+            <!-- Paste Form -->
+            <form id="pasteForm" class="tab-panel active">
+                <label for="rawText" class="field-label">
+                    Product Review(s)
+                    <span class="field-hint">(Paste one review per line, or separate multi-line reviews with <code>---</code>)</span>
+                </label>
+                <textarea
+                    id="rawText"
+                    name="raw_text"
+                    rows="6"
+                    placeholder="Example:&#10;Good product&#10;Best ever! Amazing, incredible, phenomenal, must buy!!&#10;I bought these headphones three weeks ago for commuting. Sound isolation is solid, though the plastic hinge feels slightly loose."
+                    required
+                ></textarea>
+
+                <div class="optional-row">
+                    <div class="field-group">
+                        <label for="pasteRating" class="field-label">Optional Rating (1–5)</label>
+                        <select id="pasteRating" name="rating">
+                            <option value="">Not specified</option>
+                            <option value="5">5 Stars</option>
+                            <option value="4">4 Stars</option>
+                            <option value="3">3 Stars</option>
+                            <option value="2">2 Stars</option>
+                            <option value="1">1 Star</option>
+                        </select>
+                    </div>
+                    <div class="field-group">
+                        <label for="pasteTimestamp" class="field-label">Optional Timestamp</label>
+                        <input id="pasteTimestamp" name="timestamp" type="datetime-local">
+                    </div>
+                </div>
+
+                <label class="checkbox-row">
+                    <input id="pasteCompareHistory" type="checkbox">
+                    <span>Also compare against previously saved reviews in PostgreSQL</span>
+                </label>
+
+                <div class="form-footer">
+                    <button type="submit" class="btn btn-primary">Analyze Pasted Reviews</button>
+                </div>
+            </form>
+
+            <!-- CSV Upload Form -->
+            <form id="csvForm" class="tab-panel" enctype="multipart/form-data">
+                <label for="csvFile" class="field-label">
+                    Choose a CSV File
+                    <span class="field-hint">(Must have a <code>review</code> column; optional <code>rating</code> and <code>timestamp</code> columns)</span>
+                </label>
+                <input id="csvFile" name="file" type="file" accept=".csv,text/csv" required>
+
+                <label class="checkbox-row">
+                    <input id="csvCompareHistory" type="checkbox">
+                    <span>Also compare against previously saved reviews in PostgreSQL</span>
+                </label>
+
+                <div class="form-footer">
+                    <button type="submit" class="btn btn-primary">Upload &amp; Analyze CSV</button>
+                </div>
+            </form>
+
+            <div id="errorBox" class="error-box hidden" role="alert"></div>
+            <div id="loadingBox" class="loading-box hidden">Analyzing reviews and saving to PostgreSQL...</div>
+        </section>
+
+        <!-- Summary & Chart.js Section -->
+        <section id="resultsSection" class="hidden">
+            <div class="summary-grid">
+                <div class="card stats-card">
+                    <h2 id="batchHeading">Analysis Summary</h2>
+                    <p id="batchMeta" class="muted"></p>
+
+                    <div class="kpi-grid">
+                        <div class="kpi">
+                            <span class="kpi-value" id="kpiTotal">0</span>
+                            <span class="kpi-label">Total Analyzed</span>
+                        </div>
+                        <div class="kpi kpi-genuine">
+                            <span class="kpi-value" id="kpiGenuine">0</span>
+                            <span class="kpi-label">Likely Genuine (0–24)</span>
+                        </div>
+                        <div class="kpi kpi-suspicious">
+                            <span class="kpi-value" id="kpiSuspicious">0</span>
+                            <span class="kpi-label">Suspicious (25–59)</span>
+                        </div>
+                        <div class="kpi kpi-fake">
+                            <span class="kpi-value" id="kpiFake">0</span>
+                            <span class="kpi-label">Likely Fake (60–100)</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card chart-card">
+                    <h2>Review Classification Breakdown</h2>
+                    <div class="chart-wrap">
+                        <canvas id="verdictChart"></canvas>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Per-Review Breakdown -->
+            <section class="card results-card">
+                <div class="results-header">
+                    <h2>Detailed Review Results</h2>
+                    <div class="filter-group" id="filterButtons">
+                        <button type="button" class="filter-btn active" data-filter="all">All</button>
+                        <button type="button" class="filter-btn" data-filter="Likely Genuine">Likely Genuine</button>
+                        <button type="button" class="filter-btn" data-filter="Suspicious">Suspicious</button>
+                        <button type="button" class="filter-btn" data-filter="Likely Fake">Likely Fake</button>
+                    </div>
+                </div>
+                <div id="reviewsList" class="reviews-list"></div>
+            </section>
+        </section>
+
+        <!-- PostgreSQL Saved Batches History -->
+        <section class="card history-card">
+            <div class="history-header">
+                <h2>Saved Analysis History (PostgreSQL)</h2>
+                <button id="refreshHistoryBtn" type="button" class="btn btn-small">Refresh</button>
+            </div>
+            <div id="historyList" class="history-list">
+                <p class="muted">Loading saved batches...</p>
+            </div>
+        </section>
+    </main>
+
+    <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
